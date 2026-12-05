@@ -1098,7 +1098,20 @@ ecm_hang()
             at_command="ATI"
             ;;
     esac
-    cmd_dial_command "${at_port}" "${at_command}"
+    at_hang_res=$(cmd_dial_command "${at_port}" "${at_command}")
+    # AT+GTRNDIS=0,<cid> is the documented Unisoc disconnect but firmware
+    # 86600.1000.00.05.17.20 answers ERROR (observed 2026-12-06 00:13), so the
+    # PDP was never deactivated when dialing stopped or the mode was switched.
+    # Fall back to the 3GPP deactivation, which this firmware does accept.
+    if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "unisoc" ]; then
+        if echo "$at_hang_res" | grep -q "ERROR"; then
+            m_debug "hang: $at_command rejected, retry AT+CGACT=0,$pdp_index"
+            at_hang_res=$(cmd_cgact_set "${at_port}" 0 "$pdp_index")
+            if echo "$at_hang_res" | grep -q "ERROR"; then
+                m_debug "hang: AT+CGACT=0,$pdp_index also rejected"
+            fi
+        fi
+    fi
     [ -n "$delay" ] && sleep "$delay"
 }
 
@@ -1217,10 +1230,39 @@ qmi_dial()
     done
 }
 
+# Read the APN the module already has for this cid.
+# Without this an empty qmodem.<section>.apn makes at_dial() send
+# AT+CGDCONT=<cid>,"<type>" with no APN at all, which overwrites the APN that
+# the module was provisioned with. That works on China Telecom (the network
+# accepts an empty APN) but silently breaks the day the SIM is changed to an
+# operator that requires one. See docs/field-notes/mangopi-m28c.md.
+# Extract the APN of <cid> from AT+CGDCONT? output on stdin.
+# Split out so the parsing can be tested without an AT port.
+parse_cgdcont_apn()
+{
+    awk -F'[:,]' -v c="$1" '
+        /^\+CGDCONT:/ {
+            gsub(/^[ \t]+/, "", $2)
+            if ($2 == c) { gsub(/"/, "", $4); print $4; exit }
+        }'
+}
+
+read_module_apn()
+{
+    cmd_cgdcont_query "$2" 2>/dev/null | tr -d '\r' | parse_cgdcont_apn "$1"
+}
+
 at_dial()
 {
     if [ -z "$pdp_type" ];then
         pdp_type="IP"
+    fi
+    if [ -z "$apn" ]; then
+        apn=$(read_module_apn "$pdp_index" "$at_port")
+        if [ -n "$apn" ]; then
+            m_debug "module reports apn \"$apn\" for cid $pdp_index, adopting it"
+            uci -q set "qmodem.$modem_config.apn=$apn" && uci -q commit qmodem
+        fi
     fi
     [ -n "$apn" ] && apn_append=",\"$apn\"" || apn_append=""
     local at_command='AT+COPS=0,0'

@@ -24,6 +24,20 @@ cmd_cgpaddr()
     at "$1" "AT+CGPADDR=$2"
 }
 
+#query all PDP contexts (APN, PDP type and assigned address per cid)
+cmd_cgdcont_query()
+{
+    at "$1" 'AT+CGDCONT?'
+}
+
+#activate or deactivate a PDP context
+#$2: state (0 deactivate, 1 activate)
+#$3: pdp_index
+cmd_cgact_set()
+{
+    at "$1" "AT+CGACT=$2,$3"
+}
+
 #soft reboot the modem
 cmd_cfun_soft_reboot()
 {
