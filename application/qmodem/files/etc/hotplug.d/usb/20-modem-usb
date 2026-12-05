@@ -8,10 +8,25 @@ hotplug_add_delay=$(uci -q get qmodem.main.hotplug_add_delay || echo 8)
 
 
 slot=$(basename "${DEVPATH}")
+
+# Root hubs (usb1, usb4), external hubs (1-1) and interface nodes (1-1:1.0)
+# never own a data netdev, so an add for them cannot succeed by construction.
+# modem_scand used to retry those five times with an 8 s delay and then give
+# up, which floods the log on every boot and on every re-enumeration
+# (observed: usb1, usb4, 1-1 in docs/field-notes/mangopi-m28c.md).
+case "${slot}" in
+    usb[0-9]*) exit 0 ;;
+    *:*) exit 0 ;;
+esac
+
 logger -t modem_hotplug "usb_event run slot: ${slot} action: ${ACTION}"
 case "${ACTION}" in
     bind|\
     add)
+        # Hubs report bDeviceClass 09. This check can only run on add/bind
+        # because on remove the sysfs node is already gone.
+        [ -e "/sys${DEVPATH}/idVendor" ] || exit 0
+        [ "$(cat "/sys${DEVPATH}/bDeviceClass" 2>/dev/null)" = "09" ] && exit 0
         (/usr/share/qmodem/modem_scan.sh add "${slot}" usb "${hotplug_add_delay}" >/dev/null 2>&1) &
         ;;
     remove)
