@@ -1696,6 +1696,36 @@ check_logfile_line()
 }
 
 unexpected_response_count=0
+
+# USB re-enumeration renumbers /dev/ttyUSB* and a dial mode switch changes the
+# data driver, but modem_scand rewrites that into UCI while this worker is
+# already running. Until now the loop kept the values read at start-up and
+# dialed a port that no longer existed, which is how a 25-second rescan turned
+# into a 2m48s outage (see docs/field-notes/mangopi-m28c.md).
+# Only the re-enumeration sensitive fields are refreshed here: a full
+# update_config() also runs AT queries (update_sim_slot), which would block on
+# exactly the dead port we are trying to recover from.
+reload_runtime_config()
+{
+    local old_at_port="$at_port" old_modem_path="$modem_path"
+    local old_driver="$driver" old_netcard="$modem_netcard"
+
+    config_load qmodem
+    config_get modem_path $modem_config path
+    config_get at_port $modem_config at_port
+    modem_slot=$(basename "$modem_path")
+    modem_net=$(find "$modem_path" -name net 2>/dev/null | tail -1)
+    modem_netcard=$(ls $modem_net 2>/dev/null)
+    driver=$(get_driver)
+
+    if [ "$old_at_port" != "$at_port" ] || [ "$old_modem_path" != "$modem_path" ] || \
+       [ "$old_driver" != "$driver" ] || [ "$old_netcard" != "$modem_netcard" ]; then
+        m_debug "runtime config refreshed: at_port $old_at_port -> $at_port, path $old_modem_path -> $modem_path, driver $old_driver -> $driver, netdev $old_netcard -> $modem_netcard"
+        return 0
+    fi
+    return 1
+}
+
 at_dial_monitor()
 {
     #check if support auto dial
@@ -1733,7 +1763,14 @@ at_dial_monitor()
             -1)
                 unexpected_response_count=$((unexpected_response_count+1))
                 if [ $unexpected_response_count -gt 3 ]; then
-                    at_dial
+                    # The device may have re-enumerated under us; pick up the
+                    # new AT endpoint before spending another dial attempt.
+                    reload_runtime_config
+                    if [ -c "$at_port" ]; then
+                        at_dial
+                    else
+                        m_debug "AT port $at_port is not present yet, wait for modem_scand"
+                    fi
                     unexpected_response_count=0
                 fi
                 sleep 5
