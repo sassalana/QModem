@@ -353,22 +353,22 @@
 				"ECM手动拨号 > AT+GTRNDIS=1,1": "AT+GTRNDIS=1,1"
 			},
 			{
-				"ECM拨号断开 > AT+GTRNDIS=0,1": "AT+GTRNDIS=0,1"
+				"拨号断开 > AT+CGACT=0,1": "AT+CGACT=0,1"
 			},
 			{
 				"查询当前端口模式 > AT+GTUSBMODE?": "AT+GTUSBMODE?"
 			},
 			{
-				"ECM拨号模式 > AT+GTUSBMODE=18": "AT+GTUSBMODE=18"
+				"ECM拨号模式 > AT+GTUSBMODE=34": "AT+GTUSBMODE=34"
 			},
 			{
-				"MBIM拨号模式 > AT+GTUSBMODE=30": "AT+GTUSBMODE=30"
+				"MBIM拨号模式 > AT+GTUSBMODE=40": "AT+GTUSBMODE=40"
 			},
 			{
-				"RNDIS拨号模式 > AT+GTUSBMODE=24": "AT+GTUSBMODE=24"
+				"RNDIS拨号模式 > AT+GTUSBMODE=38": "AT+GTUSBMODE=38"
 			},
 			{
-				"NCM拨号模式 > AT+GTUSBMODE=18": "AT+GTUSBMODE=18"
+				"NCM拨号模式 > AT+GTUSBMODE=36": "AT+GTUSBMODE=36"
 			},
 			{
 				"锁4G > AT+GTACT=2": "AT+GTACT=2"

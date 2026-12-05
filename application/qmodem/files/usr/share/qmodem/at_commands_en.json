@@ -353,22 +353,22 @@
                 "ECM Manual Dial > AT+GTRNDIS=1,1": "AT+GTRNDIS=1,1"
             },
             {
-                "ECM Dial Disconnect > AT+GTRNDIS=0,1": "AT+GTRNDIS=0,1"
+                "Dial Disconnect > AT+CGACT=0,1": "AT+CGACT=0,1"
             },
             {
                 "Query Current Port Mode > AT+GTUSBMODE?": "AT+GTUSBMODE?"
             },
             {
-                "ECM Dial Mode > AT+GTUSBMODE=18": "AT+GTUSBMODE=18"
+                "ECM Dial Mode > AT+GTUSBMODE=34": "AT+GTUSBMODE=34"
             },
             {
-                "MBIM Dial Mode > AT+GTUSBMODE=30": "AT+GTUSBMODE=30"
+                "MBIM Dial Mode > AT+GTUSBMODE=40": "AT+GTUSBMODE=40"
             },
             {
-                "RNDIS Dial Mode > AT+GTUSBMODE=24": "AT+GTUSBMODE=24"
+                "RNDIS Dial Mode > AT+GTUSBMODE=38": "AT+GTUSBMODE=38"
             },
             {
-                "NCM Dial Mode > AT+GTUSBMODE=18": "AT+GTUSBMODE=18"
+                "NCM Dial Mode > AT+GTUSBMODE=36": "AT+GTUSBMODE=36"
             },
             {
                 "Lock to 4G > AT+GTACT=2": "AT+GTACT=2"
