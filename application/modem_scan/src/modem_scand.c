@@ -49,6 +49,10 @@ struct event {
 	char section[128];
 	char key[256];
 	time_t not_before;
+	/* Absolute end of the retry budget for this add event. Retries inherit
+	 * the deadline instead of counting attempts, so a slow USB
+	 * re-enumeration is covered no matter how many tries it takes. */
+	time_t deadline;
 	int attempts;
 	struct event *next;
 };
@@ -106,6 +110,7 @@ struct daemon_state {
 	int at_timeout_model;
 	int add_retry_delay;
 	int add_retry_max;
+	int add_retry_window;
 	enum log_level log_level;
 	json_object *support_json;
 	json_object *port_rule_json;
@@ -1938,7 +1943,7 @@ static void queue_remove_pending_add_for_slot(const char *slot)
 	}
 }
 
-static int enqueue_event_ex(enum event_type type, const char *arg, const char *slot_type, int delay_sec, int attempts)
+static int enqueue_event_ex(enum event_type type, const char *arg, const char *slot_type, int delay_sec, int attempts, time_t deadline)
 {
 	struct event *e = calloc(1, sizeof(*e));
 	if (!e)
@@ -1954,6 +1959,7 @@ static int enqueue_event_ex(enum event_type type, const char *arg, const char *s
 		delay_sec = 0;
 	e->not_before = time(NULL) + delay_sec;
 	e->attempts = attempts;
+	e->deadline = deadline;
 	event_key(type, arg, slot_type, e->key, sizeof(e->key));
 
 	pthread_mutex_lock(&g.queue_lock);
@@ -1987,7 +1993,8 @@ static int enqueue_event_ex(enum event_type type, const char *arg, const char *s
 
 static int enqueue_event(enum event_type type, const char *arg, const char *slot_type, int delay_sec)
 {
-	return enqueue_event_ex(type, arg, slot_type, delay_sec, 0);
+	return enqueue_event_ex(type, arg, slot_type, delay_sec, 0,
+			       type == EV_ADD ? time(NULL) + g.add_retry_window : 0);
 }
 
 static struct event *dequeue_event(void)
@@ -2048,13 +2055,51 @@ static void process_event(struct event *e)
 	switch (e->type) {
 	case EV_ADD:
 		if (add_modem(e->slot, e->slot_type) != 0) {
-			if (e->attempts < g.add_retry_max) {
-				log_msg(LOG_L_INFO, "retry add slot=%s type=%s next_delay=%d attempt=%d/%d",
-					e->slot, e->slot_type, g.add_retry_delay, e->attempts + 1, g.add_retry_max);
-				enqueue_event_ex(EV_ADD, e->slot, e->slot_type, g.add_retry_delay, e->attempts + 1);
+			/* Retry inside a wall clock budget with exponential backoff.
+			 * A module USB re-enumeration was measured at 60-90 s on the
+			 * target hardware, while the old 5 x 8 s counter gave up after
+			 * 40 s and never looked at the slot again, which left the
+			 * router without WAN until something else triggered a rescan.
+			 * The base delay is floored so a configured 0 cannot turn the
+			 * delayed queue into a busy loop. */
+			int base = g.add_retry_delay > 0 ? g.add_retry_delay : 8;
+			int delay = base;
+			int cap = base * 8;
+			time_t now = time(NULL);
+			/* add_retry_window <= 0 restores the old count based behaviour
+			 * for anyone who wants it; otherwise the window decides and
+			 * add_retry_max is ignored, so existing configs that still
+			 * carry add_retry_max=5 automatically get the longer budget. */
+			int legacy = g.add_retry_window <= 0;
+			int allow;
+			int i;
+
+			for (i = 0; i < e->attempts && delay < cap; i++)
+				delay *= 2;
+			if (delay > cap)
+				delay = cap;
+
+			if (legacy)
+				allow = g.add_retry_max <= 0 || e->attempts + 1 < g.add_retry_max;
+			else
+				allow = now < e->deadline;
+
+			if (allow) {
+				if (legacy)
+					log_msg(LOG_L_INFO,
+						"retry add slot=%s type=%s next_delay=%d attempt=%d/%d",
+						e->slot, e->slot_type, delay, e->attempts + 1, g.add_retry_max);
+				else
+					log_msg(LOG_L_INFO,
+						"retry add slot=%s type=%s next_delay=%d attempt=%d budget_left=%ds",
+						e->slot, e->slot_type, delay, e->attempts + 1,
+						(int)(e->deadline - now));
+				enqueue_event_ex(EV_ADD, e->slot, e->slot_type, delay,
+						 e->attempts + 1, e->deadline);
 			} else {
-				log_msg(LOG_L_WARN, "give up add slot=%s type=%s after %d attempts",
-					e->slot, e->slot_type, e->attempts);
+				log_msg(LOG_L_WARN,
+					"give up add slot=%s type=%s after %d attempts (window %ds exhausted, wait for hotplug or scan)",
+					e->slot, e->slot_type, e->attempts, g.add_retry_window);
 			}
 		}
 		break;
@@ -2166,7 +2211,12 @@ static void load_config_defaults(void)
 	g.at_timeout_fast = 2;
 	g.at_timeout_model = 8;
 	g.add_retry_delay = 8;
-	g.add_retry_max = 5;
+	/* 0 keeps the counter out of the way and lets add_retry_window decide.
+	 * A USB re-enumeration of the target module takes 60-90 s, so the old
+	 * 5 x 8 s budget was too short to ever succeed. */
+	g.add_retry_max = 0;
+	/* Total time to keep retrying a slot that has no data netdev yet. */
+	g.add_retry_window = 300;
 	g.log_level = LOG_L_INFO;
 	if (!uci_get("qmodem.main.scan_workers", val, sizeof(val)) && atoi(val) > 0)
 		g.scan_workers = atoi(val);
@@ -2180,6 +2230,8 @@ static void load_config_defaults(void)
 		g.add_retry_delay = atoi(val);
 	if (!uci_get("qmodem.main.add_retry_max", val, sizeof(val)) && atoi(val) >= 0)
 		g.add_retry_max = atoi(val);
+	if (!uci_get("qmodem.main.add_retry_window", val, sizeof(val)) && atoi(val) >= 0)
+		g.add_retry_window = atoi(val);
 	if (!uci_get("qmodem.main.scan_log_level", val, sizeof(val)) && val[0])
 		g.log_level = parse_log_level(val);
 	env_level = getenv("QMODEM_SCAN_LOG_LEVEL");
@@ -2229,8 +2281,8 @@ int main(int argc, char **argv)
 	for (int i = 0; i < g.scan_workers; i++)
 		pthread_create(&threads[i], NULL, worker_thread, NULL);
 
-	log_msg(LOG_L_NOTICE, "modem_scand started workers=%d at_timeout_fast=%d at_timeout_model=%d add_retry_delay=%d add_retry_max=%d",
-		g.scan_workers, g.at_timeout_fast, g.at_timeout_model, g.add_retry_delay, g.add_retry_max);
+	log_msg(LOG_L_NOTICE, "modem_scand started workers=%d at_timeout_fast=%d at_timeout_model=%d add_retry_delay=%d add_retry_max=%d add_retry_window=%d",
+		g.scan_workers, g.at_timeout_fast, g.at_timeout_model, g.add_retry_delay, g.add_retry_max, g.add_retry_window);
 
 	while (!g.stop) {
 		int cfd = accept(sockfd, NULL, NULL);
