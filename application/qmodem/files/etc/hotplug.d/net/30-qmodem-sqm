@@ -1,0 +1,15 @@
+#!/bin/sh
+# SQM binds to the modem netdev by name, but the kernel enumerates that device
+# asynchronously: at boot SQM runs at START=50 while usb0 may not exist yet, and
+# /usr/lib/sqm/run.sh then exits with "interface not found" and never retries.
+# The same race happens on every USB re-enumeration of the module.
+# Re-apply the shaper when the modem netdev appears. Harmless when SQM is not
+# installed because of the /etc/init.d/sqm guard.
+[ "${ACTION}" = "add" ] || exit 0
+[ -x /etc/init.d/sqm ] || exit 0
+case "${INTERFACE}" in
+    usb*|wwan*) ;;
+    *) exit 0 ;;
+esac
+logger -t qmodem-sqm "netdev ${INTERFACE} appeared, re-applying SQM"
+( sleep 2; /etc/init.d/sqm restart >/dev/null 2>&1 ) &
