@@ -1076,6 +1076,14 @@ ecm_hang()
                 "mediatek")
                     at_command="AT+CGACT=0,$pdp_index"
                     ;;
+                "unisoc")
+                    # AT+GTRNDIS=<nat>,<cid> only toggles NAT; it does NOT
+                    # deactivate the PDP (AT+GTRNDIS=? answers (0,1),(1-6)).
+                    # Sending AT+GTRNDIS=0,<cid> here used to just disable NAT
+                    # and leave the session up. AT+CGACT=0 is the 3GPP
+                    # deactivation and this firmware accepts it.
+                    at_command="AT+CGACT=0,$pdp_index"
+                    ;;
                 *)
                     at_command="AT+GTRNDIS=0,$pdp_index"
                     ;;
@@ -1099,18 +1107,20 @@ ecm_hang()
             ;;
     esac
     at_hang_res=$(cmd_dial_command "${at_port}" "${at_command}")
-    # AT+GTRNDIS=0,<cid> is the documented Unisoc disconnect but firmware
-    # 86600.1000.00.05.17.20 answers ERROR (observed 2026-12-06 00:13), so the
-    # PDP was never deactivated when dialing stopped or the mode was switched.
-    # Fall back to the 3GPP deactivation, which this firmware does accept.
-    if [ "$manufacturer" = "fibocom" ] && [ "$platform" = "unisoc" ]; then
-        if echo "$at_hang_res" | grep -q "ERROR"; then
-            m_debug "hang: $at_command rejected, retry AT+CGACT=0,$pdp_index"
-            at_hang_res=$(cmd_cgact_set "${at_port}" 0 "$pdp_index")
-            if echo "$at_hang_res" | grep -q "ERROR"; then
-                m_debug "hang: AT+CGACT=0,$pdp_index also rejected"
-            fi
-        fi
+    # Some vendors answer ERROR to their documented disconnect form. Only retry
+    # when the primary command was not already the 3GPP deactivation, otherwise
+    # the retry would just repeat itself.
+    if echo "$at_hang_res" | grep -q "ERROR"; then
+        case "$at_command" in
+            *CGACT*)
+                m_debug "hang: $at_command rejected"
+                ;;
+            *)
+                m_debug "hang: $at_command rejected, retry AT+CGACT=0,$pdp_index"
+                at_hang_res=$(cmd_cgact_set "${at_port}" 0 "$pdp_index")
+                echo "$at_hang_res" | grep -q "ERROR" && m_debug "hang: AT+CGACT=0,$pdp_index also rejected"
+                ;;
+        esac
     fi
     [ -n "$delay" ] && sleep "$delay"
 }
