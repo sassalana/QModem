@@ -100,6 +100,40 @@ got=$(printf '%s\n' "$fixture" | tr -d '\r' | parse_cgdcont_apn 2)
 got=$(printf '%s\n' "$fixture" | tr -d '\r' | parse_cgdcont_apn 7)
 [ -z "$got" ] && echo 'PASS: a missing cid yields nothing' || { echo "FAIL: a missing cid produced '$got'"; fail=1; }
 
+# The Unisoc disconnect must deactivate the PDP. AT+GTRNDIS=<nat>,<cid> only
+# toggles NAT (AT+GTRNDIS=? answers (0,1),(1-6)), so AT+GTRNDIS=0,<cid> used to
+# disable NAT and leave the data session up.
+hang_unisoc_branch()
+{
+    awk '/^ecm_hang\(\)/{f=1} f{print} f&&/^}$/{exit}' "$DIAL" \
+        | awk '/"fibocom"/{f=1} f&&/"unisoc"/{u=1} u{print} u&&/;;/{exit}'
+}
+
+if hang_unisoc_branch | grep -q 'AT+CGACT=0'; then
+    echo 'PASS: the Unisoc hang deactivates the PDP with AT+CGACT'
+else
+    echo 'FAIL: the Unisoc hang deactivates the PDP with AT+CGACT'
+    fail=1
+fi
+
+if hang_unisoc_branch | sed '/^[[:space:]]*#/d' | grep -q 'AT+GTRNDIS=0'; then
+    echo 'FAIL: the Unisoc hang must not rely on AT+GTRNDIS=0 (NAT toggle, not disconnect)'
+    fail=1
+else
+    echo 'PASS: the Unisoc hang does not use the NAT toggle as a disconnect'
+fi
+
+# The Unisoc USB mode table must match AT+GTUSBMODE=? which answers (34-45).
+for f in "$ROOT/files/usr/share/qmodem/at_commands_zh.json" "$ROOT/files/usr/share/qmodem/at_commands_en.json"; do
+    for m in 34 36 38 40; do
+        if grep -Fq "AT+GTUSBMODE=$m" "$f"; then :; else
+            echo "FAIL: $(basename "$f") is missing AT+GTUSBMODE=$m"; fail=1
+        fi
+    done
+done
+grep -Fq 'AT+GTUSBMODE=34' "$ROOT/files/usr/share/qmodem/at_commands_zh.json" \
+    && echo 'PASS: the Unisoc mode table carries the hardware-validated values'
+
 # A3: modem_scand retries for a wall clock budget with backoff.
 check "$SCAND" 'time_t deadline;' 'the scan event carries a retry deadline'
 check "$SCAND" 'add_retry_window' 'the retry window is configurable'
