@@ -155,8 +155,14 @@ return view.extend({
 		o.default = '8';
 
 		o = s.option(form.Value, 'add_retry_max', _('Add Retry Max'));
+		o.description = _('Only used when Add Retry Window is 0.');
 		o.datatype = 'and(uinteger,min(0),max(20))';
 		o.default = '5';
+
+		o = s.option(form.Value, 'add_retry_window', _('Add Retry Window'));
+		o.description = _('Total seconds to keep retrying a USB slot that has no data interface yet, e.g. while a modem re-enumerates. 0 restores the old attempt-count behaviour.');
+		o.datatype = 'and(uinteger,min(0),max(900))';
+		o.default = '300';
 
 		o = s.option(form.Flag, 'try_preset_usb', _('Try Preset USB Port'));
 		o.description = _('Attempt to use pre-configured USB settings from the CPE vendor.');
